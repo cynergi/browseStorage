@@ -98,7 +98,7 @@ class RawSQL
 	 */
 	function __construct( $sql )
 	{
-		$this->string = $sql;
+		$this->sql = $sql;
 	}
 }
 
@@ -504,7 +504,7 @@ class TableClass
             $whereValue = ( is_int($value) || is_float($value) ? $value : $this->src->quote($value) );
                 // $values from $_POST are always strings,
                 // but the "before" filter may have changed this
-            if( $col{0} == '?' )
+            if( $col[0] == '?' )
                 {
                 // optional match => add to $whereOr
                 $col = substr( $col, 1 );
@@ -512,7 +512,7 @@ class TableClass
                     $whereOr .= " OR ";
                 $whereOr .= $col . " = " . $whereValue;
                 }
-            else if( $col{0} != '+' )
+            else if( $col[0] != '+' )
                 {
                 // required match => add to $whereAnd
                 if( strlen( $whereAnd ) > 0 )

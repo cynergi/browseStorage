@@ -385,7 +385,7 @@ try	{
                                 $sql = "CASE $uniqueColumn\n";
                                 foreach( $config_name_a[3] as $key => $value )
                                     {
-                                    $sql .= "WHEN " . $key . " THEN " . (is_numeric($value) ? $ $value : $tab_obj->src->quote($value)) . "\n";
+                                    $sql .= "WHEN " . $key . " THEN " . (is_numeric($value) ? $value : $tab_obj->src->quote($value)) . "\n";
                                     }
                                 $sql .= "END AS $colLabel";
                                 $columnsWithAliases[] = $sql;
@@ -456,14 +456,14 @@ try	{
 					foreach( $config_list_order as $col )
 						{
 						$orderDirection = "";
-						if( $col{0} == '-' )
+						if( $col[0] == '-' )
 							{
 							$col = substr( $col, 1 );
 							$orderDirection = " DESC";
 							}
                         $col = $colLabels[$col] ?? $col;
                         /* this should be implicit
-						if( $col{0} == '@' )
+						if( $col[0] == '@' )
 							{
 							$col = substr( $col, 1 );
 							$col = $colLabels[$col] ?? $col;
