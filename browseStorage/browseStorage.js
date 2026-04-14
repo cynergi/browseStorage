@@ -58,6 +58,28 @@ function( $modal, title, status, json, is_write )
 
 
 /**
+ * Report an error using an AngularJS' UI Bootstrap modal.
+ *
+ * @param  $nestedArray Object[]
+ *         An array.
+ * @param  $search string
+ *         The value to match each object's [0] property.
+ * @return string|undefined
+ * 		   The found object's [1] property, or undefined if none is found
+ */
+browseStorage.keyValue =
+function( $nestedArray, $search )
+{
+	if( $nestedArray.find ) {
+		var foundItem = $nestedArray.find(item => item[0] == $search);
+		if (foundItem !== undefined)
+			return foundItem[1];
+	}
+	return undefined;
+};
+
+
+/**
  * Custom filter to convert an array of IDs into a sequence of URI parameters:
  * id0=...&id1=...&id2=...
  */
@@ -86,6 +108,7 @@ function()
 		{
 		switch( control.toLowerCase() )
 			{
+			case 'hidden':    // fall through
 			case 'textarea':  // fall through
 			case 'text':      // fall through
 			case 'search':
@@ -112,7 +135,7 @@ function()
 /**
  * Custom filter to determine how a value should be shown in read mode.
  * It adds a property named "show" to each columns[] object, that can be
- * one of "option" (show col.options[col.value]), "true", "false", "null"
+ * one of "option" (show "showValue"), "true", "false", "null"
  * or "other".
  */
 browseStorage.app.filter( 'add_show_property',
@@ -124,10 +147,15 @@ function ()
 		for( var key in columns )
 			{
 			col = columns[key];
-			if( (col.control == "select"  ||  col.control == "radio")  &&
-			    col.options            !== undefined                   &&
-			    col.options[col.value] !== undefined )
+			columns[key].showValue = col.value;
+			if( col.control == "hidden" )
+				columns[key].show = "hidden";
+			else if( (col.control == "label"  ||  col.control == "select"  ||  col.control == "radio")  &&
+			    col.options !== undefined  &&
+				browseStorage.keyValue(col.options, col.value) !== undefined ) {
 				columns[key].show = "option";
+				columns[key].showValue = browseStorage.keyValue( col.options, col.value );
+				}
 			else if( col.value === true )
 				columns[key].show = "true";
 			else if( col.value === false )
@@ -254,12 +282,16 @@ function( $scope,   $routeParams,   $http,   $location,   $modal )
 
 	// Add `col0`, `col1`, `col2`, etc. parameters
 	var col_num = 0;
+	var uriCols = '';
 	while( $routeParams['col'+col_num] !== undefined )
 		{
 		params['col'+col_num]          = $routeParams['col'+col_num         ];
 		params['col'+col_num+'_value'] = $routeParams['col'+col_num+'_value'];
+		uriCols += '&col'+col_num          + '=' + encodeURIComponent(params['col'+col_num]         ) +
+		           '&col'+col_num+'_value' + '=' + encodeURIComponent(params['col'+col_num+'_value']);
 		col_num++;
 		}
+	uriCols = uriCols.substring( 1 );
 
 	$scope.listClick = function( event ) {
 		$location.url( ($scope.table.can_edit>=2 || ($scope.table.can_edit==1 && (event.altKey || event.shiftKey)) ? '/write/':'/read/') + params.table_key + '?' + event.target.parentElement.id.substring(4) );
@@ -270,7 +302,9 @@ function( $scope,   $routeParams,   $http,   $location,   $modal )
 		};
 
 	$scope.addNewClick = function() {
-		$location.url( '/write/' + params.table_key );
+		$location.url( '/write/' + params.table_key + '?' + uriCols );
+		// not using  $location.url().substring($location.url().lastIndexOf('/'))
+		// as it includes parameters for pagination that are not required
 		};
 
 	$http.post( 'browseStorage/json-list.php'+browseStorage.initial_search, params ).
@@ -307,6 +341,15 @@ function( $scope,   $routeParams,   $http,   $location,   $modal,   $q )
 		}
 	$scope.add_new = ( id_num <= 0 );
 
+	// Add `col0`, `col1`, `col2`, etc. parameters
+	var col_num = 0;
+	while( $routeParams['col'+col_num] !== undefined )
+		{
+		params['col'+col_num]          = $routeParams['col'+col_num         ];
+		params['col'+col_num+'_value'] = $routeParams['col'+col_num+'_value'];
+		col_num++;
+		}
+		
 	$scope.editClick = function() {
 		$location.url( '/write' + $location.url().substring($location.url().lastIndexOf('/')) );
 		};

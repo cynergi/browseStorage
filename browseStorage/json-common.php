@@ -254,7 +254,9 @@ class TableClass
 		$this->error_script  = basename( $_SERVER['PHP_SELF'] );
 		$this->error_sprintf = 'Misconfiguration in browseStorage/config.php: %s '.__CLASS__.'::$data_table['.var_export($table_key,true).'], when calling ' . $this->error_script . '.';
 
-		if( !is_array(self::$data_tables)  ||  !is_array(@self::$data_tables[$table_key]) )
+		if( !is_array(self::$data_tables)  ||
+            !isset(self::$data_tables[$table_key])  ||
+            !is_array(self::$data_tables[$table_key]) )
 			throw new \Exception( 'Constructor for class '.__CLASS__.' called with non-existing data table '.__CLASS__.'::$data_tables['.var_export($table_key,true).'].' );
 
 		$this->table_key = $table_key;
@@ -333,13 +335,16 @@ class TableClass
 	 * will not be modified (upper- or lower-cased).
 	 *
 	 * @param  string $ident
-	 *         The identifier name.
+	 *         The identifier name. May be preceded with a table name and period, which will be removed.
 	 *
 	 * @return string
 	 *         The text to be displayed for the column name.
 	 */
 	public static function ident_to_name( $ident )
 	{
+        $identDotPos = strrpos( $ident, '.' );
+        if( $identDotPos !== false )
+            $ident = substr( $ident, $identDotPos+1 );
 		$ident = ucfirst( $ident == strtoupper($ident) ? strtolower($ident) : $ident );
 		$ident = trim( preg_replace('/(?<!\ )[A-Z]+/', ' $0', $ident) );
 		return $ident;
@@ -388,7 +393,7 @@ class TableClass
 	 */
 	public function config_names()
 	{
-		$config_names = ( isset($this->tab['col_names']) ? $this->tab['col_names'] : array() );
+		$config_names = ( $this->tab['col_names'] ?? array() );
 		if( !is_array($config_names) )
 			throw new \Exception( sprintf($this->error_sprintf, "Key ['col_names'] is not an array, in") );
 		return $config_names;
@@ -467,7 +472,7 @@ class TableClass
 			*/
 			if( isset($req_col_values[$col]) )
 				throw new \Exception( "\$_POST['col${col_num}'] indicates a repeated column name when calling $this->error_script." );
-			$req_col_values[$col] = strval( @$_POST["col${col_num}_value"] );
+			$req_col_values[$col] = strval( $_POST["col${col_num}_value"] ?? "" );
 			$col_num++;
 			}
 		return $req_col_values;
@@ -493,17 +498,38 @@ class TableClass
 	 */
 	public function where_from_req( $req )
 	{
-		$where = "";
+		$whereOr = $whereAnd = "";
 		foreach( $req as $col => $value )
 			{
-			if( strlen($where) > 0 )
-				$where .= " AND ";
-			$where .= $col . " = " . ( is_int($value) || is_float($value) ? $value : $this->src->quote($value) );
-				// $values from $_POST are always strings,
-				// but the "before" filter may have changed this
+            $whereValue = ( is_int($value) || is_float($value) ? $value : $this->src->quote($value) );
+                // $values from $_POST are always strings,
+                // but the "before" filter may have changed this
+            if( $col{0} == '?' )
+                {
+                // optional match => add to $whereOr
+                $col = substr( $col, 1 );
+                if( strlen($whereOr) > 0 )
+                    $whereOr .= " OR ";
+                $whereOr .= $col . " = " . $whereValue;
+                }
+            else if( $col{0} != '+' )
+                {
+                // required match => add to $whereAnd
+                if( strlen( $whereAnd ) > 0 )
+                    $whereAnd .= " AND ";
+                $whereAnd .= $col . " = " . $whereValue;
+                }
 			}
-		if( strlen($where) > 0 )
-			$where = "WHERE $where";
+
+		if( strlen($whereOr) > 0  &&  strlen($whereAnd) > 0 )
+			$where = "WHERE ( $whereOr ) AND $whereAnd";
+        else if( strlen($whereOr) > 0 )
+            $where = "WHERE $whereOr";
+        else if( strlen($whereAnd) > 0 )
+            $where = "WHERE $whereAnd";
+        else
+            $where = "";
+
 		return $where;
 	}
 }

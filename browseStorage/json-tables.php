@@ -1,4 +1,4 @@
-<?php
+<?php declare(strict_types=1);
 /**
  * Retrieve all available tables.
  * Called with POST/GET. Returns JSON.
@@ -124,8 +124,8 @@ try	{
 // ============================================================================
 
 
-	if( strpos(@$_SERVER['HTTP_CONTENT_TYPE'], "/json") !== false  ||
-	    strpos(@$_SERVER[     'CONTENT_TYPE'], "/json") !== false )
+	if( (strpos($_SERVER['HTTP_CONTENT_TYPE'] ?? "", "/json") !== false)  ||
+		(strpos($_SERVER[     'CONTENT_TYPE'] ?? "", "/json") !== false) )
 		$_POST = get_object_vars( json_decode(file_get_contents('php://input')) );
 		// Note that $_REQUEST was not updated!
 
@@ -175,7 +175,7 @@ try	{
 		{
 		if( isset($tab['unlisted']) )
 			continue;
-		$group_name = strval( @$tab['group'] );
+		$group_name = strval( $tab['group'] ?? "" );
 		if( !$nogroups )
 			{
 			$group_key = array_search( $group_name, $groups_xlat, true );
@@ -196,10 +196,10 @@ try	{
 				);
 			}
 
-		$name = ( strlen(@$tab['name']) > 0    ?
-		          strval($tab['name'])         :
+		$name = ( !empty($tab['name'])    ?
+		          strval($tab['name'])    :
 		          TableClass::ident_to_name($tab['table']) );
-		$icon  = strval( @$tab['icon' ] );
+		$icon  = strval( $tab['icon'] ?? "" );
 		if( $tab['table'] === '*' )
 			{
 			$tab_obj = new TableClass( $table_key );

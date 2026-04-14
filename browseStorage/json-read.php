@@ -1,4 +1,4 @@
-<?php
+<?php declare(strict_types=1);
 /**
  * Read data from table.
  * Called with POST/GET. Returns JSON.
@@ -14,6 +14,13 @@
  * the same as the number of primary keys defined for the table, or zero.
  * If zero, no row data is retrieved from the table, only the generic column
  * descriptions are returned.
+ * If zero, the following parameters can also be received:
+ * * `$_POST['col0']`: The identifier of the first column to set default.
+ * * `$_POST['col0_value']`: The value to default that first column to.
+ * * `$_POST['col1']`: The identifier of the second column to set default.
+ * * `$_POST['col1_value']`: The value to default that second column to.
+ * More `$_POST['col#']` and `$_POST['col#_value']` arguments may be used,
+ * as necessary.
  *
  * Returns a JSON object with three properties:
  * * `"error":` Always `false` unless an error occurred (see bellow).
@@ -156,10 +163,10 @@ try	{
 // ============================================================================
 
 
-	if( strpos(@$_SERVER['HTTP_CONTENT_TYPE'], "/json") !== false  ||
-	    strpos(@$_SERVER[     'CONTENT_TYPE'], "/json") !== false )
-		$_POST = get_object_vars( json_decode(file_get_contents('php://input')) );
-		// Note that $_REQUEST was not updated!
+    if( (strpos($_SERVER['HTTP_CONTENT_TYPE'] ?? "", "/json") !== false)  ||
+        (strpos($_SERVER[     'CONTENT_TYPE'] ?? "", "/json") !== false) )
+        $_POST = get_object_vars( json_decode(file_get_contents('php://input')) );
+        // Note that $_REQUEST was not updated!
 
 
 // ============================================================================
@@ -172,7 +179,8 @@ try	{
 	 * See the description at the top of this file for the syntax.
 	 * @var array
 	 */
-	$json = array(	'error'      => false,
+	$json = array(
+	        'error'      => false,
 			'col_name'   => 0,
 			'can_edit'   => 0,
 			'can_insert' => false,
@@ -186,6 +194,13 @@ try	{
 	 * @var array
 	 */
 	$json_columns =& $json['columns'];
+
+    /**
+     * This will translate a column identifier that may be returned by the database
+     * without a table prefix, to the defined name with prefix.
+     * @var string[]
+     */
+    $columnNamesWithTable = array();
 
 	/**
 	 * This will translate a column identifier, to the key used in `$json_row`.
@@ -210,7 +225,10 @@ try	{
 	$req_ids = $tab_obj->req_ids( $config_ids );
 	$no_req_ids = ( count($req_ids) <= 0 );
 
-	// Setup common `$json` properties
+    // Prepare list of columns values to set as default
+    $req_col_values = $tab_obj->req_col_values();
+
+    // Setup common `$json` properties
 	$json['can_edit'] = intval(@$tab['editable']) & (
 			TableClass::NOT_EDITABLE        |
 			TableClass::EDITABLE_ON_REQUEST |
@@ -237,19 +255,30 @@ try	{
 		$names_xlat[$col] = key( $json_columns );
 			// = the same as count($json_row)-1, but...
 			// just in case PHP changes its algorithm
-		if( strlen(@$a[2]) > 0 )
+
+        // Add $col to $columnNamesWithTable[] if it's prefixed with a table name
+        $colDotPos = strrpos( $col, '.' );
+        if( $colDotPos !== false )
+            $columnNamesWithTable[ substr($col, $colDotPos+1) ] = $col;
+
+		if( !empty($a[2]) )
 			$json_columns[$names_xlat[$col]]['help'] = strval( $a[2] );
 		if( isset($a[3]) )
 			{
-			$a = $a[3];
-			if( is_array($a) )
-				$json_columns[$names_xlat[$col]]['options'] = $a;
+			$ao = $a[3];
+			if( is_array($ao) )
+                {
+                $options = array();
+                foreach( $ao as $key => $value )
+                    $options[] = array( $key, $value );
+                $json_columns[ $names_xlat[ $col ] ]['options'] = $options;
+                }
 			else
 				{
-				if( $a instanceof RawSQL )
-					$a = $a->sql;
-				if( is_string($a)  &&  !strncasecmp($a, "SELECT ", 7) )
-					$options_pending_sql[$col] = $a;
+				if( $ao instanceof RawSQL )
+					$ao = $ao->sql;
+				if( is_string($ao)  &&  !strncasecmp($ao, "SELECT ", 7) )
+					$options_pending_sql[$col] = isset($a[4]) ? array($ao, $a[4]) : array($ao, array());
 				else
 					throw new \Exception( sprintf($tab_obj->error_sprintf, "Bad options ['col_names'][...][3] in") );
 				}
@@ -265,7 +294,7 @@ try	{
 		$list_col0 = reset( $list_col0 );
 	//
 	$col_name = ( isset($tab['col_name']) ? strval($tab['col_name']) : strval($list_col0) );
-	$json['col_name'] = ( isset($names_xlat[$col_name]) ? $names_xlat[$col_name] : 0 );
+	$json['col_name'] = $names_xlat[$col_name] ?? 0;
 
 	// Finally, let's find any column identifiers required by $tab['buttons']
 	// that are not in $config_names
@@ -278,13 +307,17 @@ try	{
 			{
 			if( !is_array($button)  ||  count($button) < 4 )
 				throw new \Exception( sprintf($tab_obj->error_sprintf, "One of ['buttons'] is not an array or has insufficient array items (<4) in") );
-			unset( $button[0], $button[1], $button[2] );
-			foreach( $button as $col )
+			foreach( $button[3] ?? array() as $colKey => $colSource )
 				{
-				if( is_array($col) )
-					$col = $col[0];
-				if( !isset($names_xlat[$col]) )
-					$button_columns[$col] = array();
+				if( !isset($names_xlat[$colSource]) )
+					{
+					$button_columns[$colSource] = array();
+
+                    // Add $col to $columnNamesWithTable[] if it's prefixed with a table name
+                    $colDotPos = strrpos( $colSource, '.' );
+                    if( $colDotPos !== false )
+                        $columnNamesWithTable[ substr($colSource, $colDotPos+1) ] = $colSource;
+					}
 				}
 			}
 		}
@@ -297,7 +330,7 @@ try	{
 		$fn = $tab['filter_read_before'];
 		if( !function_exists($fn) )
 			throw new Exception( "Missing before filter function '$fn()', when calling $tab_obj->error_script." );
-		$filter_ret = $fn( $table_key, $tab_obj, $req_ids, $json );
+		$filter_ret = $fn( $table_key, $tab_obj, $req_ids, $req_col_values, $json );
 		if( $filter_ret instanceof RawSQL )
 			$filter_ret = $filter_ret->sql;
 		}
@@ -312,76 +345,120 @@ try	{
 		switch( $tab_obj->src_type )
 			{
 			case TableClass::TYPE_PDO:
-				if( is_string($filter_ret)  &&  !strncasecmp($filter_ret, "SELECT ", 7) )
-					$select = $filter_ret;
-				else
-					{
-					if( $auto_cols )
-						$columns = "*";
-					else
-						$columns = implode( ", ", array_merge(array_keys($config_names), array_keys($button_columns)) );
+                if( $no_req_ids )
+                    {
+                    $row = array();
+                    $uniqueColumnNames = array_merge( array_keys( $config_names ), array_keys( $button_columns ) );
+                    foreach( $uniqueColumnNames as $uniqueColumn )
+                        {
+                        if( isset($req_col_values[$uniqueColumn]) )
+                            $row[$uniqueColumn] = $req_col_values[$uniqueColumn];
+                            // don't assign $req_col_values["?..."]
+                        else if( is_array($tab['col_defaults'] ?? false) )
+                            $row[$uniqueColumn] = $tab['col_defaults'][$uniqueColumn] ?? "";
+                        else
+                            $row[$uniqueColumn] = "";
+                        }
+                    }
+                else
+                    {
+                    if( is_string($filter_ret)  &&  !strncasecmp($filter_ret, "SELECT ", 7) )
+                        $select = $filter_ret;
+                    else
+                        {
+                        if( $auto_cols )
+                            $columns = "*";
+                        else
+                            {
+                            /* When JOINing two tables that share a column name, and trying to return both
+                            names (e.g.: SELECT table1.Name, table2.Name...) SQLite actually returns the
+                            column names without the table prefixes, and PHP will merge those into a
+                            single array entry.
+                            This code attempts to fix that by forcing the full name as column aliases.
+                            */
+                            $uniqueColumnNames = array_merge( array_keys( $config_names ), array_keys( $button_columns ) );
+                            $columnsWithAliases = array();
+                            foreach( $uniqueColumnNames as $uniqueColumn )
+                                {
+                                if( is_array( $config_names[ $uniqueColumn ] ?? 0 ) && $config_names[ $uniqueColumn ][1] === "hidden" )
+                                    continue;
+                                if( strpos( $uniqueColumn, '.' ) === false )
+                                    $columnsWithAliases[] = $uniqueColumn;
+                                else
+                                    {
+                                    $uniqueColumnAlias = '"' . str_replace( '"', '', $uniqueColumn ) . '"';  // TODO: Support other engined besides SQLite!!!
+                                    $columnsWithAliases[] = $uniqueColumn . " AS " . $uniqueColumnAlias;
+                                    }
+                                }
+                            $columns = implode( ", ", $columnsWithAliases );
+                            }
 
-					// prepare SQL FROM
-					if( is_string($filter_ret)  &&  !strncasecmp(ltrim($filter_ret), "FROM ", 5) )
-						$from = ltrim($filter_ret);
-					else
-						$from = "FROM " . $tab['table'];
+                        // prepare SQL FROM
+                        if( is_string( $filter_ret ) && !strncasecmp( ltrim( $filter_ret ), "FROM ", 5 ) )
+                            $from = ltrim( $filter_ret );
+                        else
+                            $from = "FROM " . $tab['table'];
 
-					// prepare SQL WHERE
-					if( is_string($filter_ret)  &&  !strncasecmp(ltrim($filter_ret), "WHERE ", 6) )
-						$where = ltrim( $filter_ret );
-					else
-						$where = $tab_obj->where_from_req( $req_ids );
+                        // prepare SQL WHERE
+                        if( is_string( $filter_ret ) && !strncasecmp( ltrim( $filter_ret ), "WHERE ", 6 ) )
+                            $where = ltrim( $filter_ret );
+                        else
+                            $where = $tab_obj->where_from_req( $req_ids );
 
-					// prepare SQL SELECT query
-					$select = "SELECT $columns $from $where LIMIT 1";
-					}
+                        // prepare SQL SELECT query
+                        $select = "SELECT $columns $from $where LIMIT 1";
+                        }
 
-				// run the query and get the row
-				$opt_pdo_params = array();
-				$pdo_s = $tab_obj->src->query( $select );
-				$row = $pdo_s->fetch( PDO::FETCH_ASSOC );
+                    // run the query and get the row
+                    $opt_pdo_params = array();
+                    $pdo_s = $tab_obj->src->query( $select );
+                    $row = $pdo_s->fetch( PDO::FETCH_ASSOC );
+                    }
+
 				if( $row !== false )
 					{
-					/*
-					 * TODO: Uncomment when we take the time to filter only used parameters!
-					 * (currently, values here that are not used cause PDO exception!)
 					// prepare argument to PDO prepare, if it ever may be needed
 					if( count($options_pending_sql) > 0 )
 						{
 						foreach( $row as $col => $value )
-							$opt_pdo_params[":$col"] = $value;
+							$opt_pdo_params[$col] = $value;
 						}
-					*/
 
 					// read each column
 					foreach( $row as $col => $value )
 						{
-						if( $auto_cols )
-							{
-							$json_columns[] = array(
-								'column'   => $col,
-								'name'     => TableClass::ident_to_name($col),
-								'control'  => "text",
-								);
-							end( $json_columns );
-							$names_xlat[$col] = key( $json_columns );
-								// = the same as count($json_row)-1, but...
-								// just in case PHP changes its algorithm
-							}
-						if( !$no_req_ids )
-							{
-							if( isset($names_xlat[$col]) )
-								{
-								if( $json_columns[$names_xlat[$col]]['control'] == "number" )
-									$value = ( strpos($value, '.') !== false ? floatval($value) : intval($value) );
-									// required otherwise the "number" control won't display this!
-								$json_columns[$names_xlat[$col]]['value'] = $value;
-								}
-							else if( isset($button_columns[$col]) )
-								$button_columns[$col][0] = $value;
-							}
-
+                        // Column names returned by the database may omit the table name;
+                        // Let's add the table name if that was how it was defined
+                        if( !isset($names_xlat[$col])      &&
+                            !isset($button_columns[$col])  &&
+                            isset($columnNamesWithTable[$col]) )
+                            {
+                            $col = $columnNamesWithTable[$col];
+                            }
+                        if( $auto_cols )
+                            {
+                            $json_columns[] = array(
+                                'column'   => $col,
+                                'name'     => TableClass::ident_to_name($col),
+                                'control'  => "text",
+                                );
+                            end( $json_columns );
+                            $names_xlat[$col] = key( $json_columns );
+                                // = the same as count($json_row)-1, but...
+                                // just in case PHP changes its algorithm
+                            }
+                        //if( !$no_req_ids )
+                        //    {
+                            if( isset($names_xlat[$col]) )
+                                {
+                                if( $value !== null  &&  $json_columns[$names_xlat[$col]]['control'] == "number" )
+                                    $value = ( strpos($value, '.') !== false ? floatval($value) : intval($value) );
+                                    // required otherwise the "number" control won't display this!
+                                $json_columns[$names_xlat[$col]]['value'] = $value;
+                                }
+                            else if( isset($button_columns[$col]) )
+                                $button_columns[$col][0] = $value;
+                        //    }
 						}
 					}
 
@@ -392,16 +469,26 @@ try	{
 					if( isset($options_pending_sql[$col]) )
 						{
 						$opt_pdo_s = $tab_obj->src->prepare(
-							$options_pending_sql[$col],
+							$options_pending_sql[$col][0],
 							array(PDO::ATTR_CURSOR => PDO::CURSOR_FWDONLY) );
-						$opt_pdo_s->execute( $opt_pdo_params );
+                        $opt_pdo_params_local = array();
+                        foreach( $options_pending_sql[$col][1] as $paramKey => $paramSource )
+                            {
+                            $opt_pdo_params_local[$paramKey] = $opt_pdo_params[$paramSource] ?? "";
+                            }
+						$opt_pdo_s->execute( $opt_pdo_params_local );
 						$opt_rows = $opt_pdo_s->fetchAll( PDO::FETCH_NUM );
 						$options = array();
 						foreach( $opt_rows as $opt_row )
-							$options[ $opt_row[0] ] = $opt_row[1];
+							$options[] = array( $opt_row[0], $opt_row[1] );
+                            // if using $options[$opt_row[1]] json_encode() would output
+                            // $options as an object and the browser would re-order the items
+                        // TODO: if current $json_columns[$key]['value'] is not present in $options, add it
 						$json_columns[$key]['options'] = $options;
 						}
 					}
+
+                // TODO: if($no_req_ids), look for lists of select/radio options with a single option, and set value as default
 				break;
 
 			default:
@@ -410,17 +497,16 @@ try	{
 			}
 
 		// `$names_xlat` may have been updated, let's revisit `$json['col_name']`
-		$json['col_name'] = ( isset($names_xlat[$col_name]) ? $names_xlat[$col_name] : 0 );
+		$json['col_name'] = $names_xlat[$col_name] ?? 0;
 
 		// Setup common `$json` buttons property (except values)
 		if( !$no_req_ids  &&  isset($tab['buttons']) )
 			{
 			foreach( $tab['buttons'] as $button )
 				{
-				$button_name = strval( @$button[0] );
-				$button_url  = strval( @$button[1] );
-				$button_help = strval( @$button[2] );
-				unset( $button[0], $button[1], $button[2] );
+				$button_name = strval( $button[0] ?? "" );
+				$button_url  = strval( $button[1] ?? "" );
+				$button_help = strval( $button[2] ?? "" );
 
 				$url = 0;
 				if( !strncasecmp($button_url, "list:", 5) )
@@ -434,34 +520,26 @@ try	{
 				if( $url != 0 )
 					$table_key = rawurlencode( substr($button_url, ($url==3 ? 6:5)) );
 				$num = 0;
-				foreach( $button as $col )
+				foreach( $button[3] ?? array() as $colKey => $colSource )
 					{
-					if( is_array($col) )
-						{
-						$col_dest = $col[1];
-						$col      = $col[0];
-						}
+					if( isset($names_xlat[$colSource]) )
+						$value = $json_columns[$names_xlat[$colSource]]['value'];
+					else if( isset($button_columns[$colSource])  &&  count($button_columns[$colSource]) > 0 )
+						$value = $button_columns[$colSource][0] ?? "";
 					else
-						$col_dest = $col;
-
-					if( isset($names_xlat[$col]) )
-						$value = $json_columns[$names_xlat[$col]]['value'];
-					else if( isset($button_columns[$col], $button_columns[$col][0]) )
-						$value = $button_columns[$col][0];
-					else
-						throw new \Exception( "Requested column identifier '$col' in ['col_names'] or ['buttons'] was not found in the table! (when calling $tab_obj->error_script)." );
+						throw new \Exception( "Requested column identifier '$colSource' in ['col_names'] or ['buttons'] was not found in the table! (when calling $tab_obj->error_script)." );
 
 					switch( $url )
 						{
 						case 1:  // "list:"
-							$params[] = "col$num=" . rawurlencode($col_dest) . "&col${num}_value=" . rawurlencode($value);
+							$params[] = "col$num=" . rawurlencode($colKey) . "&col${num}_value=" . rawurlencode($value ?? "");
 							break;
 						case 2:  // "read:" (fallthrough)
 						case 3:  // "write:"
-							$params[] = "id$num=" . rawurlencode($value);
+							$params[] = "id$num=" . rawurlencode($value ?? "");
 							break;
 						default:  // Free URL
-							$params[] = rawurlencode( $value );
+							$params[] = rawurlencode( $value ?? "" );
 						}
 					$num++;
 					}
@@ -498,7 +576,7 @@ try	{
 		$fn = $tab['filter_read_after'];
 		if( !function_exists($fn) )
 			throw new Exception( "Missing after filter function '$fn()', when calling $tab_obj->error_script." );
-		$fn( $table_key, $tab_obj, $req_ids, $json );
+		$fn( $table_key, $tab_obj, $req_ids, $req_col_values, $json );
 		}
 
 	// Add any missing "options" arrays

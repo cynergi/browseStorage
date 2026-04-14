@@ -1,4 +1,4 @@
-<?php
+<?php declare(strict_types=1);
 /**
  * Write data to table.
  * Called with POST/GET. Returns JSON.
@@ -127,10 +127,10 @@ try	{
 // ============================================================================
 
 
-	if( strpos(@$_SERVER['HTTP_CONTENT_TYPE'], "/json") !== false  ||
-	    strpos(@$_SERVER[     'CONTENT_TYPE'], "/json") !== false )
-		$_POST = get_object_vars( json_decode(file_get_contents('php://input')) );
-		// Note that $_REQUEST was not updated!
+	if( (strpos($_SERVER['HTTP_CONTENT_TYPE'] ?? "", "/json") !== false)  ||
+		(strpos($_SERVER[     'CONTENT_TYPE'] ?? "", "/json") !== false) )
+        $_POST = get_object_vars( json_decode(file_get_contents('php://input')) );
+        // Note that $_REQUEST was not updated!
 
 
 // ============================================================================

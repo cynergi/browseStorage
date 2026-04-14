@@ -1,4 +1,4 @@
-<?php
+<?php declare(strict_types=1);
 /**
  * Retrieve all available rows from a table.
  * Called with POST/GET. Returns JSON.
@@ -149,10 +149,10 @@ try	{
 // ============================================================================
 
 
-	if( strpos(@$_SERVER['HTTP_CONTENT_TYPE'], "/json") !== false  ||
-	    strpos(@$_SERVER[     'CONTENT_TYPE'], "/json") !== false )
-		$_POST = get_object_vars( json_decode(file_get_contents('php://input')) );
-		// Note that $_REQUEST was not updated!
+	if( (strpos($_SERVER['HTTP_CONTENT_TYPE'] ?? "", "/json") !== false)  ||
+		(strpos($_SERVER[     'CONTENT_TYPE'] ?? "", "/json") !== false) )
+        $_POST = get_object_vars( json_decode(file_get_contents('php://input')) );
+        // Note that $_REQUEST was not updated!
 
 
 // ============================================================================
@@ -165,13 +165,15 @@ try	{
 	 * See the description at the top of this file for the syntax.
 	 * @var array
 	 */
-	$json = array(	'error'      => false,
+	$json = array(
+	        'error'      => false,
 			'name'       => "*",
 			'can_edit'   => 0,
 			'can_insert' => false,
 			'can_delete' => false,
 			'row_start'  => 0,
-			'row_cols'   => array( 'col_id'     => array(),
+			'row_cols'   => array(
+			                'col_id'     => array(),
 					       'col_list'   => array(),
 					       'names_list' => array() ),
 			'rows'       => array()
@@ -202,18 +204,21 @@ try	{
 	// Get configured table primary keys (IDs)
 	$config_ids = $tab_obj->config_ids();
 
+    // Get configured table column names
+    $config_names = $tab_obj->config_names();
+
 	// Get configured table list columns
 	if( !is_array(@$tab['col_list'])             ||
 		((count($tab['col_list'])-1) & ~1) != 0 )  // i.e., !=(1 or 2)
-	throw new \Exception( sprintf($tab_obj->error_sprintf, "Missing key ['col_list'] (array) in") );
+        throw new \Exception( sprintf($tab_obj->error_sprintf, "Missing key ['col_list'] (array) in") );
 	//
-	$config_list_cols  =  $tab['col_list'][0];
-	$config_list_order = @$tab['col_list'][1];
+	$config_list_cols  = $tab['col_list'][0];
+	$config_list_order = $tab['col_list'][1] ?? array();
 	//
 	if( !is_array($config_list_cols) )
 		$config_list_cols = array( strval($config_list_cols) );
 	if( !is_array($config_list_order) )
-		$config_list_order = ( $config_list_order === NULL ? array() : array(strval($config_list_order)) );
+		$config_list_order = array( strval($config_list_order) );
 	if( count($config_list_cols) <= 0 )
 		throw new \Exception( sprintf($tab_obj->error_sprintf, "Number of columns specified in first item of key ['col_list'] is zero, in") );
 	//
@@ -221,11 +226,14 @@ try	{
 	$json_row_cols['col_list'] = $config_list_cols;
 	foreach( $config_list_cols as $col )
 		{
-		$name = @$tab['col_names'][$col];
-		if( is_array($name) )
-			$name = @$name[0];
-		if( $name === NULL )
-			$name = TableClass::ident_to_name( $col );
+        if( !isset($tab['col_names'][$col]) )
+            $name = TableClass::ident_to_name( $col );
+        else
+            {
+            $name = $tab['col_names'][$col];
+            if( is_array( $name ) )
+                $name = reset( $name );
+            }
 		$json_row_cols['names_list'][] = strval( $name );
 		}
 
@@ -243,9 +251,9 @@ try	{
 
 	// Rows, etc.
 	$req_do_count  = isset( $_POST['count'] );
-	$req_row_start = ( is_numeric(@$_POST['row_start']) ? intval($_POST['row_start']) : false );
-	$req_row_limit = ( is_numeric(@$_POST['row_limit']) ? intval($_POST['row_limit']) : false );
-	$req_search    = ( strlen(@$_POST['search']) > 0 ? strval($_POST['search']) : false );
+	$req_row_start = ( isset($_POST['row_start']) && is_numeric($_POST['row_start']) ? intval($_POST['row_start']) : false );
+	$req_row_limit = ( isset($_POST['row_limit']) && is_numeric($_POST['row_limit']) ? intval($_POST['row_limit']) : false );
+	$req_search    = ( !empty($_POST['search']) ? strval($_POST['search']) : false );
 	//
 	if( $req_row_start < 0  ||  $req_row_limit < 0 )
 		throw new \Exception( "$tab_obj->error_script called with negative row_start or row_limit." );
@@ -271,6 +279,7 @@ try	{
 	// Do our own data retrieval, unless the filter asks for skipping this
 	// ====================================================================
 
+    $canAliasTable = false;  // i.e., no alias
 	if( $filter_ret !== TableClass::FILTER_REQ_CALLER_RETURNS )
 		{
 		// Prepare SQL parts that are common to two operations
@@ -280,7 +289,10 @@ try	{
 			if( is_string($filter_ret)  &&  !strncasecmp(ltrim($filter_ret), "FROM ", 5) )
 				$from = ltrim($filter_ret);
 			else
-				$from = "FROM " . $tab['table'];
+                {
+                $canAliasTable = true;
+                $from = "FROM " . $tab['table'];
+                }
 
 			// prepare SQL WHERE
 			if( is_string($filter_ret)  &&  !strncasecmp(ltrim($filter_ret), "WHERE ", 6) )
@@ -311,6 +323,7 @@ try	{
 				}
 			}
 
+		$colLabels = array();
 		switch( $tab_obj->src_type )
 			{
 			case TableClass::TYPE_PDO:
@@ -318,17 +331,147 @@ try	{
 					$select = $filter_ret;
 				else
 					{
-					$columns = implode( ", ", array_unique(array_merge($config_ids, $config_list_cols), SORT_REGULAR) );
+                    $tableAlias = $tab['table'];  // i.e., no alias
+                    /* this makes explicit table names in $config_names, fail
+                    $tableAlias = null;
+                    if( $canAliasTable )
+                        {
+                        do  {
+                            $tableAlias = "browseStorageTableAlias" . rand(1000, 9999);
+                            }
+                            while( isset($uniqueColumnNames[$tableAlias]) || $tableAlias == $tab['table'] );
+                        }
+                    */
+					/* When JOINing two tables that share a column name, and trying to return both
+					   names (e.g.: SELECT table1.Name, table2.Name...) SQLite actually returns the
+					   column names without the table prefixes, and PHP will merge those into a
+					   single array entry.
+					   This code attempts to fix that by forcing the full name as column aliases.
+					*/
+					$uniqueColumnNames = array_unique( array_merge($config_ids, $config_list_cols), SORT_REGULAR );
+					$columnsWithAliases = array();
+                    $shouldAliasTable = false;
+                    $colLabelIndex = 1;
+					foreach( $uniqueColumnNames as $uniqueColumn )
+						{
+						if( strpos($uniqueColumn, '.') === false )
+                            {
+                            $uniqueColumnAlias = "";
+							$columnsWithAliases[] = $uniqueColumn;
+                            }
+						else
+							{
+							$uniqueColumnAlias = '"' . str_replace( '"', '', $uniqueColumn ) . '"';  // TODO: Support other engines besides SQLite!!!
+							$columnsWithAliases[] = $uniqueColumn . " AS " . $uniqueColumnAlias;
+							}
+
+                        $posConfigListCols = array_search( $uniqueColumn, $config_list_cols );
+                        $config_name_a = $config_names[$uniqueColumnAlias] ?? $config_names[$uniqueColumn] ?? false;
+
+                        if( $canAliasTable  &&
+                            $posConfigListCols !== false  &&
+                            is_array($config_name_a)  &&
+                            isset($config_name_a[3])  &&
+                            !isset($config_name_a[4])  &&
+                            in_array($config_name_a[1], array("label", "select", "radio")) )
+                            {
+                            do  {
+                                $colLabel = "browseStorageLabel" . $colLabelIndex++;
+                                }
+                                while( isset($uniqueColumnNames[$colLabel]) );
+                            $colLookup[ $uniqueColumn ] = $colLabel;
+                            if( is_array($config_name_a[3]) )
+                                {
+                                $sql = "CASE $uniqueColumn\n";
+                                foreach( $config_name_a[3] as $key => $value )
+                                    {
+                                    $sql .= "WHEN " . $key . " THEN " . (is_numeric($value) ? $ $value : $tab_obj->src->quote($value)) . "\n";
+                                    }
+                                $sql .= "END AS $colLabel";
+                                $columnsWithAliases[] = $sql;
+                                $config_list_cols[$posConfigListCols] = $colLabel;
+                                $colLabels[$uniqueColumn] = $colLabel;
+                                }
+                            else
+                                {
+                                $sql = $config_name_a[3];
+                                if( $sql instanceof RawSQL )
+                                    $sql = $sql->sql;
+                                $sql = str_replace( array("\r","\n","\t"), " ", strval($sql) );
+
+                                // remove LIMIT
+                                $posLimit = strripos( $sql, " LIMIT " );
+                                if( $posLimit !== false  &&  intval(strrpos($sql, "'")) < $posLimit )
+                                    $sql = substr( $sql, 0, $posLimit );
+
+                                // remove ORDER BY
+                                $posOrderBy = strripos( $sql, " ORDER BY " );
+                                if( $posOrderBy !== false  &&  intval(strrpos($sql, "'")) < $posOrderBy )
+                                    $sql = substr( $sql, 0, $posOrderBy );
+
+                                // find and remove first column name
+                                $posFrom = stripos( $sql, " FROM " );
+                                $posWhere = stripos( $sql, " WHERE " );
+                                $posGroupBy = stripos( $sql, " GROUP BY " );
+                                $posString = strpos( $sql, "'" );
+                                if( $posFrom !== false  &&  $posGroupBy === false  &&  ($posString === false || $posFrom < $posString) )
+                                    {
+                                    $sqlSelect = substr( $sql, 0, $posFrom );
+                                    $pregMatches = null;
+                                    if( preg_match("/\\A *SELECT +([^,]+), *([^,]+)/i", $sqlSelect, $pregMatches)  &&
+                                        count($pregMatches) == 3 )
+                                        {
+                                        $colKey = trim( $pregMatches[1] );
+                                        $colValue = trim( $pregMatches[2] );
+                                        if( $posWhere === false )
+                                            {
+                                            $sqlFrom = substr( $sql, $posFrom );
+                                            $sql = "(SELECT $colValue $sqlFrom WHERE $colKey = $tableAlias.$uniqueColumn) AS $colLabel";
+                                            }
+                                        else
+                                            {
+                                            $sqlFrom = substr( $sql, $posFrom, $posWhere - $posFrom );
+                                            $sqlWhereExpr = substr( $sql, $posWhere+7 );
+                                            $sql = "(SELECT $colValue $sqlFrom WHERE ($sqlWhereExpr) AND $colKey = $tableAlias.$uniqueColumn) AS $colLabel";
+                                            }
+                                        $columnsWithAliases[] = $sql;
+                                        $shouldAliasTable = true;
+                                        $config_list_cols[$posConfigListCols] = $colLabel;
+										$colLabels[$uniqueColumn] = $colLabel;
+                                        }
+                                    }
+                                }
+                            }
+						}
+
+                    /* this makes explicit table names in $config_names, fail
+                    if( $shouldAliasTable )
+                        $from .= " AS $tableAlias";
+                    */
+
+					$columns = implode( ", ", $columnsWithAliases );
 
 					// prepare SQL ORDER BY
 					$orderby = "";
 					foreach( $config_list_order as $col )
 						{
+						$orderDirection = "";
 						if( $col{0} == '-' )
-							$col = substr($col, 1) . " DESC";
+							{
+							$col = substr( $col, 1 );
+							$orderDirection = " DESC";
+							}
+                        $col = $colLabels[$col] ?? $col;
+                        /* this should be implicit
+						if( $col{0} == '@' )
+							{
+							$col = substr( $col, 1 );
+							$col = $colLabels[$col] ?? $col;
+							}
+                        */
 						if( strlen($orderby) > 0 )
 							$orderby .= ", ";
-						$orderby .= $col;
+						$orderby .= $col . $orderDirection;
 						}
 					if( strlen($orderby) > 0 )
 						$orderby = "ORDER BY $orderby";
@@ -350,10 +493,10 @@ try	{
 					{
 					$val_id = array();
 					foreach( $config_ids as $col )
-						$val_id[] = @$row[$col];
+						$val_id[] = $row[$col] ?? $row[ substr($col, strrpos($col, '.')+1) ] ?? null;
 					$val_list = array();
 					foreach( $config_list_cols as $col )
-						$val_list[] = @$row[$col];
+						$val_list[] = $row[$col] ?? $row[ substr($col, strrpos($col, '.')+1) ] ?? null;
 					$json_rows[] = array( $val_id, $val_list );
 					/* This was modified for performance reasons
 					$json_rows[] = array(

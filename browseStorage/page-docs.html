@@ -639,13 +639,14 @@ CREATE TABLE pet (
 					    bellow the control, while
 					    editing.</li>
 					<li>Available options for the value of
-					    this column (used if the control is
+					    this column, required if the control is
 					    <code>radio</code> or
-					    <code>select</code>). It is an
-					    associative array where keys are
-					    the possible column values and the
-					    array's values are the text to
-					    display for each.</li>
+					    <code>select</code>, optional if the
+						control is <code>label</code>.
+						It is an associative array where
+						keys are the possible column values
+						and the array's values are the
+						text to display for each.</li>
 					</ol>
 					</p>
 					<p>
@@ -656,6 +657,10 @@ CREATE TABLE pet (
 					object). This will be interpreted as a
 					SQL statement, and must therefore start
 					with <code>"SELECT "</code>.
+					In this case, you can have an additional
+					fifth item (<code>[4]</code>) that will be
+					an array with <code>:DestinationParameter=&gt;LocalColumn</code>
+					pairs that will be used as filtering criteria.
 					<!--
 					TODO: Uncomment this when we reactivate this feature
 					(now commented-out due to problems)
@@ -671,6 +676,25 @@ CREATE TABLE pet (
 					-->
 					</p>
 					<p>
+					If this fourth item is present, this will affect how this column is shown in every context:
+					list, read and write. Even list sorting will be by the displayed value, rather than by the
+					column specified in the list sorting itself.
+					Note that for lists to be efficient, browserStorage needs to modify the <code>SELECT</code>
+					statement, so some limitations apply:
+					<ul>
+					<li>It should explicitly select (at least) two columns: one that matches the key and the other
+					    with the value to display</li>
+					<li>Column names can be quoted, but cannot contain <code>,</code> or <code> FROM </code></li>
+					<li>Column names are expected to be simple (not calculated) and not aliased</li>
+					<li>The fifth item (<code>[4]</code>) of <code>col_names</code> cannot be present</li>
+					<li>The <code>ORDER BY</code> clause (if present) should be the last clause in the statement</li>
+					<li>There are no strings between <code>SELECT</code> and <code>FROM</code>, or after
+						<code>ORDER BY</code> or <code>LIMIT</code></li>
+					</ul>
+					The listing page will detect when the <code>SELECT</code> statement doesn't comply with most
+					these requirements, and fallback to just displaying the specified column, with no translation.
+					</p>
+					<p>
 					Example:
 					</p>
 <pre>
@@ -678,9 +702,13 @@ CREATE TABLE pet (
 //  'UsrID'  => array(),  // Commented-out = don't display
     'Name'   => array( "Name",     "text",     "Short name of user." ),
     'Email'  => array( "E-mail",   "email",    "E-mail address."     ),
-    'Addr'   => array( "Address",  "textaddr", "Street address."     ),
+    'Addr'   => array( "Address",  "textarea", "Street address."     ),
     'CtryID' => array( "Country",  "select",   "Country.",
                        "SELECT CtryID, Name FROM Countries ORDER BY Name"
+                ),
+    'TzID'   => array( "Timezone", "select",    "Timezone for this user.",
+                       "SELECT TzID, Name FROM Timezones WHERE TzCtryID=:country ORDER BY Name",
+                       array( ":country" => "CtryID" )
                 ),
     'LangID' => array( "Language", "radio",    "Spoken language.",
                        array( 0 => "English",
@@ -690,6 +718,21 @@ CREATE TABLE pet (
                 ),
 );
 </pre>
+				</td>
+			</tr>
+			<tr>
+				<td valign="top"><code>col_defaults</code></td>
+				<td valign="top">
+					<p>
+						Optional.
+						An array of column names as keys, and their respective default values as values.
+						These are used when creating a new record. They are overridden by the filters passed
+						to the prior list page, if any.
+						For example, if a list of users was filtered by country=Portugal, when pressing
+						<kbd><i class="glyphicon glyphicon-plus"></i> Add new</kbd>, the new record would have
+						its country column set to Portugal by default, regardless of what may be set for
+						that column in <code>col_defaults</code>.
+					</p>
 				</td>
 			</tr>
 			<tr>
@@ -721,18 +764,20 @@ CREATE TABLE pet (
 					    destination table key.</li>
 					<li>Help text, displayed as greyed text
 					    near the button.</li>
-					<li>Column 0 identifier that will be
-					    used as the first criteria for
-					    selecting an entry in the destination
-					    page. This can be an array instead of
-					    a string, in which case its first
-					    item is the mentioned column
-					    identifier and the second item is
-					    the corresponding column identifier
-					    in the destination table.</li>
+					<li>Array with <code>DestinationColumn=&gt;LocalColumn</code>
+						pairs that will be used as the criteria for
+					    selecting an entry in the destination page.
+						<code>DestinationColumn</code> can start with <code>'?'</code>
+						in which case the match is optional, i.e., all these
+						columns are joined with logical <code>OR</code>s.
+						The final <code>WHERE</code> clause looks like
+						<code>( ?col1=value1 OR ?col2=value2 OR ?... ) AND col3=value3 AND col4=value4 AND ...</code>.
+						<code>DestinationColumn</code> can also start with <code>'+'</code>
+						in which case this it not for a match, but an initial default value
+						when creating new records in that list by pressing
+						<kbd><i class="glyphicon glyphicon-plus"></i> Add new</kbd>.
+					    </li>
 					</ol>
-					This last item can be repeated as often
-					as necessary.
 					</p>
 				</td>
 			</tr>
