@@ -261,7 +261,7 @@ try	{
         if( $colDotPos !== false )
             $columnNamesWithTable[ substr($col, $colDotPos+1) ] = $col;
 
-		if( !empty($a[2]) )
+		if( isset($a[2])  &&  !empty($a[2]) )
 			$json_columns[$names_xlat[$col]]['help'] = strval( $a[2] );
 		if( isset($a[3]) )
 			{
