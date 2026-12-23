@@ -13,7 +13,7 @@ System requirements
 
 Requires:
 * Web server
-* PHP 5
+* PHP 8
 
 Dependencies (included via CDN):
 * AngularJS
@@ -27,4 +27,4 @@ Live demo & Documentation
 =========================
 
 You can find a live demo and the documentation at browseStorage's official
-address: http://www.cynergi.com/browseStorage
+address: https://www.cynergi.com/browseStorage/
